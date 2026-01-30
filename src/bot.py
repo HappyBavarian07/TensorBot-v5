@@ -29,7 +29,7 @@ class TensorBot(Bot):
             return
 
         self.logger.info(f"Loading model: {model_path}")
-        self.model = torch.load(model_path, map_location=torch.device('cpu'))
+        self.model = torch.load(model_path, map_location=torch.device('cpu'), weights_only=False)
         self.model.eval()
 
         self.logger.info(f"TensorBot Ready - Team: {self.team}, Index: {self.index}")
@@ -140,3 +140,7 @@ class TensorBot(Bot):
         self.controls.handbrake = bool(action[7] > 0.5)
 
         return self.controls
+
+
+if __name__ == '__main__':
+    TensorBot("soren/tensorbot").run()

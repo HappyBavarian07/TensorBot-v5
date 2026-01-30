@@ -8,7 +8,7 @@ a = Analysis(
         ('src/models/blueTorchModel.pt', 'models'),
         ('src/models/orangeTorchModel.pt', 'models'),
     ],
-    hiddenimports=['timeit', 'pickletools', 'uuid', 'unittest.mock', 'ctypes.wintypes'],
+    hiddenimports=['timeit', 'pickletools', 'uuid', 'unittest.mock', 'ctypes.wintypes', 'onnx2pytorch'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
