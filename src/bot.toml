@@ -1,0 +1,14 @@
+#:schema https://rlbot.org/schemas/agent.json
+[settings]
+loadout_file = "loadout.toml"
+logo_file = "logo.png"
+name = "TensorBot"
+agent_id = "soren/tensorbot"
+
+[details]
+developer = "Soren (Python) + HappyBavarian07 (v5 Conversion)"
+description = "100% Machine Learning bot trained with recorded Diablo data, converted to v5."
+fun_fact = "Takes an additional 5 seconds to load after first starting up"
+source_link = "https://github.com/DanielDowns/ArtificialIntelligence/tree/master/RocketLeagueBots/TensorBot"
+language = "Python"
+tags = ["1v1"]
