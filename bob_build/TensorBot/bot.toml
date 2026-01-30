@@ -1,0 +1,15 @@
+[details]
+description = "100% Machine Learning bot trained with recorded Diablo data, converted to v5."
+developer = "Soren (Python) + HappyBavarian07 (v5 Conversion)"
+fun_fact = "Takes an additional 5 seconds to load after first starting up"
+language = "Python"
+source_link = "https://github.com/DanielDowns/ArtificialIntelligence/tree/master/RocketLeagueBots/TensorBot"
+tags = ["1v1"]
+
+[settings]
+agent_id = "soren/tensorbot"
+loadout_file = "loadout.toml"
+logo_file = "logo.png"
+name = "TensorBot"
+run_command = 'x86_64-pc-windows-msvc\bot.exe'
+run_command_linux = 'x86_64-unknown-linux-gnu\bot'

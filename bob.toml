@@ -4,4 +4,4 @@ bot_configs = ["src/bot.toml"]
 
 [config.builder_config]
 builder_type = "pyinstaller"
-entry_file = "src/bot.py"
+entry_file = "bot.spec"
