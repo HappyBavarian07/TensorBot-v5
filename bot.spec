@@ -5,10 +5,10 @@ a = Analysis(
     pathex=['src'],
     binaries=[],
     datas=[
-        ('src/models/blueTorchModel.pt', 'models'),
-        ('src/models/orangeTorchModel.pt', 'models'),
+        ('src/models/blueTorchModel_jit.pt', 'models'),
+        ('src/models/orangeTorchModel_jit.pt', 'models'),
     ],
-    hiddenimports=['timeit', 'pickletools', 'uuid', 'unittest.mock', 'ctypes.wintypes', 'onnx2pytorch'],
+    hiddenimports=['timeit', 'pickletools', 'uuid', 'unittest.mock', 'ctypes.wintypes'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
