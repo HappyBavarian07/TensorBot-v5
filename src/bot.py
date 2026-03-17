@@ -1,9 +1,10 @@
+import math
 import os
 import sys
+
 import numpy as np
-from rlbot.flat import ControllerState, GamePacket, MatchPhase
 from rlbot.managers import Bot
-from rlbot_flatbuffers import GamePacket
+from rlbot_flatbuffers import GamePacket, ControllerState, MatchPhase
 
 try:
     import torch
@@ -12,153 +13,165 @@ except ImportError:
     import torch
 
 
-
 class TensorBot(Bot):
-    controls = ControllerState()
-    is_kickoff = True
     model = None
+
+    def __init__(self):
+        super().__init__("soren/tensorbot")
+        self.controller_state = ControllerState()
+        self.kickoff_touched = False
+        self.kickoff_start_time = -1.0
+        self.kickoff_touch_time = -1.0
+        self.kickoff_steer = 0.0
+        self.last_match_phase = None
 
     def initialize(self):
         cur_dir = os.path.dirname(os.path.realpath(__file__))
-
         if self.team == 0:
-            model_path = os.path.join(cur_dir, "models", "blueTorchModel_jit.pt")
+            model_path = os.path.join(cur_dir, "models", "blueTorchModel.pt")
         else:
-            model_path = os.path.join(cur_dir, "models", "orangeTorchModel_jit.pt")
+            model_path = os.path.join(cur_dir, "models", "orangeTorchModel.pt")
 
         if not os.path.exists(model_path):
             self.logger.error(f"Model not found: {model_path}")
             return
 
-        self.logger.info(f"Loading model: {model_path}")
-
-        self.model = torch.jit.load(model_path, map_location=torch.device('cpu'))
-
+        self.model = torch.load(model_path, weights_only=False)
         self.model.eval()
+
+        self.kickoff_touched = False
+        self.kickoff_start_time = -1.0
+        self.kickoff_touch_time = -1.0
+        self.kickoff_steer = 0.0
+        self.last_match_phase = None
 
         self.logger.info(f"TensorBot Ready - Team: {self.team}, Index: {self.index}")
 
     def get_output(self, packet: GamePacket) -> ControllerState:
-        if len(packet.balls) == 0 or packet.match_info.match_phase in {
-            MatchPhase.Inactive,
+        self.controller_state = ControllerState()
+
+        match_phase = packet.match_info.match_phase
+        game_seconds = packet.match_info.seconds_elapsed
+
+        if self.last_match_phase != match_phase:
+            if match_phase == MatchPhase.Kickoff:
+                self.kickoff_touched = False
+                self.kickoff_start_time = game_seconds
+                self.kickoff_touch_time = -1.0
+                self.kickoff_steer = 0.0
+            self.last_match_phase = match_phase
+
+        if len(packet.balls) == 0 or match_phase in {
             MatchPhase.Paused,
             MatchPhase.Countdown,
             MatchPhase.Replay,
+            MatchPhase.Inactive,
+            MatchPhase.GoalScored,
         }:
-            return self.controls
-
-        if packet.match_info.match_phase != MatchPhase.Kickoff:
-            self.is_kickoff = False
+            return self.controller_state
 
         player = packet.players[self.index]
         ball = packet.balls[0]
 
-        if packet.match_info.match_phase == MatchPhase.Kickoff or self.is_kickoff:
-            return self.do_kickoff(player, ball)
+        if not self.kickoff_touched:
+            for idx, p in enumerate(packet.players):
+                if p.latest_touch is not None:
+                    touch_time = p.latest_touch.game_seconds
+                    if touch_time >= self.kickoff_start_time and touch_time > self.kickoff_touch_time:
+                        self.kickoff_touched = True
+                        self.kickoff_touch_time = touch_time
+                        break
 
-        return self.do_neural_network(player, ball, packet)
+        if not self.kickoff_touched:
+            self.controller_state.throttle = 1
+            self.controller_state.boost = True
 
-    def do_kickoff(self, player, ball):
-        self.controls.throttle = 1
-        self.controls.boost = True
+            car_pos = player.physics.location
+            ball_pos = ball.physics.location
 
-        car_pos = player.physics.location
-        ball_pos = ball.physics.location
+            y_pos = car_pos.y
+            x_pos = car_pos.x
+            ball_y = ball_pos.y
+            ball_x = ball_pos.x
 
-        dx = car_pos.x - ball_pos.x
-        dy = car_pos.y - ball_pos.y
+            car_angle = math.degrees(math.atan2(y_pos - ball_y, x_pos - ball_x))
+            car_angle = (car_angle + 360) % 360
 
-        car_angle = np.degrees(np.arctan2(dy, dx))
-        car_angle = (car_angle + 360) % 360
+            ori = math.degrees(player.physics.rotation.yaw)
+            ori = (((ori + 360) % 360) + 180) % 360
 
-        ori = np.degrees(player.physics.rotation.yaw)
-        ori = (((ori + 360) % 360) + 180) % 360
+            threshold = 4.0
+            angle_diff = ori - car_angle
 
-        threshold = 4.0
-        angle_diff = ori - car_angle
+            if abs(angle_diff) > threshold:
+                if angle_diff < 1:
+                    self.kickoff_steer = 0.3
+                elif angle_diff > 1:
+                    self.kickoff_steer = -0.3
 
-        if abs(angle_diff) > threshold:
-            if angle_diff < 0:
-                self.controls.steer = 0.3
+            self.controller_state.steer = self.kickoff_steer
+        else:
+            state_list = []
+            phys = player.physics
+
+            state_list.append(float(self.team))
+
+            state_list.append(phys.location.x / 4096.0)
+            state_list.append(phys.location.y / 5120.0)
+            state_list.append(phys.location.z / 2044.0)
+
+            state_list.append(phys.rotation.pitch / (math.pi / 2.0))
+            state_list.append(phys.rotation.yaw / math.pi)
+            state_list.append(phys.rotation.roll / math.pi)
+
+            state_list.append(phys.velocity.x / 2300.0)
+            state_list.append(phys.velocity.y / 2300.0)
+            state_list.append(phys.velocity.z / 2300.0)
+
+            state_list.append(phys.angular_velocity.x / 5.5)
+            state_list.append(phys.angular_velocity.y / 5.5)
+            state_list.append(phys.angular_velocity.z / 5.5)
+
+            state_list.append(float(player.air_state == 0))
+            state_list.append(float(player.is_supersonic))
+            state_list.append(float(player.has_jumped))
+            state_list.append(float(player.has_double_jumped))
+            state_list.append(player.boost / 100.0)
+
+            state_list.append(ball.physics.location.x / 4096.0)
+            state_list.append(ball.physics.location.y / 5120.0)
+            state_list.append(ball.physics.location.z / 2044.0)
+
+            state_list.append(ball.physics.velocity.x / 6000.0)
+            state_list.append(ball.physics.velocity.y / 6000.0)
+            state_list.append(ball.physics.velocity.z / 6000.0)
+
+            state_tensor = torch.tensor(np.array(state_list), dtype=torch.float32).unsqueeze(0)
+
+            steer_tensor, euler_tensor, jump_tensor, boost_tensor = self.model(state_tensor)
+
+            raw_jump = jump_tensor[0][0].item()
+            raw_boost = boost_tensor[0][0].item()
+
+            self.controller_state.throttle = torch.clip(steer_tensor[0][0], -1, 1).item()
+            self.controller_state.steer = torch.clip(steer_tensor[0][1], -1, 1).item()
+
+            self.controller_state.pitch = torch.clip(euler_tensor[0][0], -1, 1).item()
+            self.controller_state.yaw = torch.clip(euler_tensor[0][1], -1, 1).item()
+            self.controller_state.roll = torch.clip(euler_tensor[0][2], -1, 1).item()
+
+            if raw_boost > 0.5:
+                self.controller_state.boost = True
             else:
-                self.controls.steer = -0.3
-        else:
-            self.controls.steer = 0
+                self.controller_state.boost = False
 
-        return self.controls
+            if raw_jump > 0.5:
+                self.controller_state.jump = True
+            else:
+                self.controller_state.jump = False
 
-    def do_neural_network(self, my_car, ball, packet):
-        if self.model is None:
-            self.controls.throttle = 1
-            return self.controls
-
-        state_list = []
-        phys = my_car.physics
-
-        state_list.append(float(self.team))
-
-        state_list.append(phys.location.x / 4096.0)
-        state_list.append(phys.location.y / 5120.0)
-        state_list.append(phys.location.z / 2044.0)
-
-        state_list.append(phys.rotation.pitch / (np.pi / 2.0))
-        state_list.append(phys.rotation.yaw / np.pi)
-        state_list.append(phys.rotation.roll / np.pi)
-
-        state_list.append(phys.velocity.x / 2300.0)
-        state_list.append(phys.velocity.y / 2300.0)
-        state_list.append(phys.velocity.z / 2300.0)
-
-        state_list.append(phys.angular_velocity.x / 5.5)
-        state_list.append(phys.angular_velocity.y / 5.5)
-        state_list.append(phys.angular_velocity.z / 5.5)
-
-        state_list.append(float(my_car.air_state == 0)) # on_ground. Hack around missing has_wheel_contact i think
-        state_list.append(float(my_car.is_supersonic))
-        state_list.append(float(my_car.has_jumped))
-        state_list.append(float(my_car.has_double_jumped))
-        state_list.append(my_car.boost / 100.0)
-
-        state_list.append(ball.physics.location.x / 4096.0)
-        state_list.append(ball.physics.location.y / 5120.0)
-        state_list.append(ball.physics.location.z / 2044.0)
-
-        state_list.append(ball.physics.velocity.x / 6000.0)
-        state_list.append(ball.physics.velocity.y / 6000.0)
-        state_list.append(ball.physics.velocity.z / 6000.0)
-
-        state_tensor = torch.tensor(state_list, dtype=torch.float32).unsqueeze(0)
-
-        with torch.no_grad():
-            action_probs = self.model(state_tensor)
-
-        if isinstance(action_probs, (list, tuple)):
-            steer_tensor = action_probs[0]
-            euler_tensor = action_probs[1]
-            jump_tensor = action_probs[2]
-            boost_tensor = action_probs[3]
-
-            self.controls.throttle = float(np.clip(steer_tensor[0][0].item(), -1, 1))
-            self.controls.steer = float(np.clip(steer_tensor[0][1].item(), -1, 1))
-            self.controls.pitch = float(np.clip(euler_tensor[0][0].item(), -1, 1))
-            self.controls.yaw = float(np.clip(euler_tensor[0][1].item(), -1, 1))
-            self.controls.roll = float(np.clip(euler_tensor[0][2].item(), -1, 1))
-            self.controls.boost = bool(boost_tensor[0][0].item() > 0.5)
-            self.controls.jump = bool(jump_tensor[0][0].item() > 0.5)
-            self.controls.handbrake = False
-        else:
-            action = action_probs.squeeze().numpy()
-            self.controls.throttle = float(np.clip(action[0], -1, 1))
-            self.controls.steer = float(np.clip(action[1], -1, 1))
-            self.controls.pitch = float(np.clip(action[2], -1, 1))
-            self.controls.yaw = float(np.clip(action[3], -1, 1))
-            self.controls.roll = float(np.clip(action[4], -1, 1))
-            self.controls.jump = bool(action[5] > 0.5)
-            self.controls.boost = bool(action[6] > 0.5)
-            self.controls.handbrake = bool(action[7] > 0.5)
-
-        return self.controls
+        return self.controller_state
 
 
 if __name__ == '__main__':
-    TensorBot("soren/tensorbot").run()
+    TensorBot().run()
