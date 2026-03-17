@@ -5,8 +5,8 @@ a = Analysis(
     pathex=['src'],
     binaries=[],
     datas=[
-        ('src/models/blueTorchModel_jit.pt', 'models'),
-        ('src/models/orangeTorchModel_jit.pt', 'models'),
+        ('src/models/blueTorchModel.pt', 'models'),
+        ('src/models/orangeTorchModel.pt', 'models'),
     ],
     hiddenimports=['timeit', 'pickletools', 'uuid', 'unittest.mock', 'ctypes.wintypes'],
     hookspath=[],
