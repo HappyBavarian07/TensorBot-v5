@@ -9,3 +9,6 @@ build/
 venv/
 *.log
 .DS_Store
+src/models/blueTorchModel.pt.legacy
+src/models/orangeTorchModel.pt.legacy
+/bob_build/

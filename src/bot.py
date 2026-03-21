@@ -1,16 +1,64 @@
 import math
 import os
 import sys
+import importlib
 
 import numpy as np
 from rlbot.managers import Bot
 from rlbot_flatbuffers import GamePacket, ControllerState, MatchPhase
 
-try:
-    import torch
-except ImportError:
-    sys.path.insert(0, "../../torch-archive")
-    import torch
+
+def _torch_archive_candidates():
+    roots = [
+        os.path.dirname(os.path.realpath(__file__)),
+        getattr(sys, "_MEIPASS", None),
+        os.getcwd(),
+    ]
+    rel_paths = [
+        ("torch-archive",),
+        ("..", "torch-archive"),
+        ("..", "..", "torch-archive"),
+        ("..", "..", "..", "torch-archive"),
+    ]
+
+    candidates = []
+    for root in roots:
+        if not root:
+            continue
+        for rel in rel_paths:
+            path = os.path.abspath(os.path.join(root, *rel))
+            if path not in candidates:
+                candidates.append(path)
+    return candidates
+
+
+def _import_torch():
+    try:
+        torch_module = importlib.import_module("torch")
+        if hasattr(torch_module, "load") and hasattr(torch_module, "tensor"):
+            return torch_module
+    except ImportError:
+        pass
+
+    sys.modules.pop("torch", None)
+
+    for path in _torch_archive_candidates():
+        if not os.path.isdir(path):
+            continue
+        if path not in sys.path:
+            sys.path.insert(0, path)
+        try:
+            torch_module = importlib.import_module("torch")
+            if hasattr(torch_module, "load") and hasattr(torch_module, "tensor"):
+                return torch_module
+            sys.modules.pop("torch", None)
+        except ImportError:
+            continue
+
+    raise ImportError("Unable to import a valid torch module with load/tensor support")
+
+
+torch = _import_torch()
 
 
 class TensorBot(Bot):
@@ -24,6 +72,7 @@ class TensorBot(Bot):
         self.kickoff_touch_time = -1.0
         self.kickoff_steer = 0.0
         self.last_match_phase = None
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     def initialize(self):
         cur_dir = os.path.dirname(os.path.realpath(__file__))
@@ -36,8 +85,13 @@ class TensorBot(Bot):
             self.logger.error(f"Model not found: {model_path}")
             return
 
-        self.model = torch.load(model_path, weights_only=False)
-        self.model.eval()
+        try:
+            self.model = torch.jit.load(model_path, map_location=self.device)
+            self.model.eval()
+        except Exception as exc:
+            self.logger.error(f"Failed to load TorchScript model: {model_path}")
+            self.logger.error(str(exc))
+            return
 
         self.kickoff_touched = False
         self.kickoff_start_time = -1.0
@@ -146,7 +200,7 @@ class TensorBot(Bot):
             state_list.append(ball.physics.velocity.y / 6000.0)
             state_list.append(ball.physics.velocity.z / 6000.0)
 
-            state_tensor = torch.tensor(np.array(state_list), dtype=torch.float32).unsqueeze(0)
+            state_tensor = torch.tensor(np.array(state_list), dtype=torch.float32, device=self.device).unsqueeze(0)
 
             steer_tensor, euler_tensor, jump_tensor, boost_tensor = self.model(state_tensor)
 
